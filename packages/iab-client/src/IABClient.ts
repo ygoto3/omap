@@ -461,6 +461,19 @@ export default class OmapIABClient implements IOmapClient {
         const adPod = await this._adBreak2AdPod(adBreak)
             .catch(e => this.emit(OmapClientEvent.AD_POD_INSERTION_REQUEST_FAILED));
         if (!adPod) return;
+        // Empty pod: no ad to play. Stay silent — do not emit CONTENT_PAUSE_REQUESTED
+        // nor AD_POD_INSERTION_REQUESTED so that external UIs observing the client's
+        // public events never see a transient paused/ad-playing state. The ad break
+        // is already consumed above, so the decider will not retry it. For a pre-roll
+        // (pod seen before CONTENT_CAN_PLAY ever fired), emit CONTENT_CAN_PLAY here
+        // since there is no notifyAdPodEnded path to do it.
+        if (adPod.ads.length === 0) {
+            if (!this._canPlay) {
+                this._canPlay = true;
+                this.emit(OmapClientEvent.CONTENT_CAN_PLAY);
+            }
+            return;
+        }
         const adPodInsertionRequest = new AdPodInsertionRequest(adPod);
         this._playingAd = true;
         this.emit(OmapClientEvent.CONTENT_PAUSE_REQUESTED);
