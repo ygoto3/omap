@@ -255,6 +255,18 @@ export default class OmapDashjsBinder implements IOmapBinder {
         Debug.log('AdPodEnded');
     }
 
+    /**
+     * Fires once the ad media blob has been fetched successfully and immediately
+     * before its object URL is assigned to the ad video element. Subclasses that
+     * need to acquire scarce resources for ad playback (e.g. SDBinder detaching
+     * the content's MediaSource to free the single decoder) should hook here
+     * instead of onAdPodStarted, so that a failed fetch does not leave the
+     * content side in a broken state.
+     */
+    protected onAdMediaFetched(ad: Ad): void {
+        Debug.log('AdMediaFetched');
+    }
+
     protected onAdStarted(ad: Ad, adDisplayContainer: HTMLElement): void {
         Debug.log('AdStarted');
         this.emit(OmapBinderEvent.AD_STARTED, ad);
@@ -461,6 +473,9 @@ export default class OmapDashjsBinder implements IOmapBinder {
         this._prefetchable.fetch(url)
             .then((response) => response.blob())
             .then((mediaData) => {
+                // Signal successful fetch before touching the ad video element so that
+                // subclasses can release any resources they held for the content side.
+                this.onAdMediaFetched(ad);
                 adVideoElement.src = URL.createObjectURL(mediaData);
                 adVideoElement.currentTime = 0;
                 if (ad.skipOffset === 0) {
@@ -468,6 +483,14 @@ export default class OmapDashjsBinder implements IOmapBinder {
                 }
                 Debug.log("ad playing: " + idx);
                 adVideoElement.play();
+            })
+            .catch(() => {
+                // Fetch failed before onAdMediaFetched fired, so no content-side
+                // resources were released. End the pod so the client can resume
+                // the content without a reattach dance.
+                this._endAdPod();
+                this.omapClient?.notifyAdPlaybackError(ad);
+                this.omapClient?.notifyAdPodEnded();
             });
 
         let playingCount = 0;
